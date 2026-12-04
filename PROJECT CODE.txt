@@ -1,0 +1,64 @@
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+import networkx as nx
+import matplotlib.pyplot as plt
+CSV_PATH = r"D:\7th sem\INT315CLUSTER COMPUTING\project\book_recommendation_graph_dataset.csv"
+spark = SparkSession.builder.getOrCreate()
+df = spark.read.csv(CSV_PATH, header=True, inferSchema=True)
+print("Rows:", df.count())
+df.show(5, truncate=False)
+
+edges = df.dropDuplicates(["UserID", "BookID"])
+print("Users:", edges.select("UserID").distinct().count())
+print("Books:", edges.select("BookID").distinct().count())
+print("Edges:", edges.count())
+
+
+top_books = edges.groupBy("BookID", "BookTitle").count()
+top_books = top_books.withColumnRenamed("count", "readers")
+top_books = top_books.orderBy(F.desc("readers"))
+print("=== Top 10 Most-Read Books ===")
+top_books.show(10, truncate=False)
+
+
+import matplotlib.pyplot as plt
+top10 = top_books.limit(10).toPandas()
+top10 = top10.sort_values("readers", ascending=True)
+plt.figure(figsize=(12, 6))
+plt.barh(top10["BookTitle"], top10["readers"])
+plt.xlabel("Number of Readers")
+plt.ylabel("Book Title")
+plt.title("Top 10 Most-Read Books")
+plt.tight_layout()
+plt.savefig("top10_most_read_books.png", dpi=300)
+plt.show()
+print("Graph saved as top10_most_read_books.png")
+
+a = edges.alias("a")
+b = edges.alias("b")
+similar = a.join(b, (F.col("a.BookID") == F.col("b.BookID")) & (F.col("a.UserID") < F.col("b.UserID"))).groupBy(F.col("a.UserID").alias("User1"), F.col("a.UserName").alias("Name1"), F.col("b.UserID").alias("User2"), F.col("b.UserName").alias("Name2")).agg(F.count("*").alias("common_books")).orderBy(F.desc("common_books"))
+print("=== Top 10 most similar user pairs ===")
+similar.show(10, truncate=False)
+
+plt.close('all')
+top_ids = [r["BookID"] for r in top_books.limit(8).collect()]
+sample = edges.filter(F.col("BookID").isin(top_ids)).orderBy("UserID").limit(60).collect()
+G = nx.Graph()
+G.add_nodes_from([r["UserID"] for r in sample], kind="user")
+G.add_nodes_from([r["BookTitle"] for r in sample], kind="book")
+G.add_edges_from([(r["UserID"], r["BookTitle"]) for r in sample])
+users = [n for n, d in G.nodes(data=True) if d["kind"] == "user"]
+books = [n for n, d in G.nodes(data=True) if d["kind"] == "book"]
+pos = nx.spring_layout(G, seed=42, k=0.6)
+plt.figure(figsize=(14, 9))
+nx.draw_networkx_edges(G, pos, alpha=0.3)
+nx.draw_networkx_nodes(G, pos, nodelist=users, node_color="skyblue", node_size=300, label="Users")
+nx.draw_networkx_nodes(G, pos, nodelist=books, node_color="orange", node_size=900, node_shape="s", label="Books")
+nx.draw_networkx_labels(G, pos, font_size=7)
+plt.title("Book - User Bipartite Network")
+plt.legend()
+plt.axis("off")
+plt.tight_layout()
+plt.savefig("book_user_network.png", dpi=150)
+print("Graph saved as book_user_network.png")
+plt.show()
